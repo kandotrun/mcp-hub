@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mcp-hub",
+  "account_id": "ba88a8b00eb7e0bfe9a8f00e8eb83d56",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "observability": {
+    "enabled": true
+  },
+  "routes": [
+    {
+      "pattern": "mcp-hub.2-38.com",
+      "custom_domain": true
+    }
+  ],
+  "services": [
+    { "binding": "SVC_SHUKUJITSU", "service": "shukujitsu" },
+    { "binding": "SVC_YOUBI", "service": "youbi" },
+    { "binding": "SVC_HOUREI", "service": "hourei" },
+    { "binding": "SVC_HANREI", "service": "hanrei" },
+    { "binding": "SVC_KOKKAI", "service": "kokkai" },
+    { "binding": "SVC_HOJO", "service": "hojo" },
+    { "binding": "SVC_BOJ", "service": "boj" },
+    { "binding": "SVC_TOKEI", "service": "tokei" },
+    { "binding": "SVC_TENKI", "service": "tenki" },
+    { "binding": "SVC_EOL", "service": "eol" },
+    { "binding": "SVC_X_MCP", "service": "x-mcp" }
+  ]
+}

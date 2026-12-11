@@ -1,0 +1,447 @@
+import type {
+  Env,
+  McpToolCallResult,
+  McpToolDef,
+  ServiceDef,
+  SkillDetail,
+  SkillMetadata,
+  UpstreamHealthResult,
+} from "./types.js";
+
+const TOOLS_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const SKILLS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const UPSTREAM_TIMEOUT_MS = 20_000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const toolsCache = new Map<string, CacheEntry<McpToolDef[]>>();
+const skillsCache = new Map<string, CacheEntry<SkillMetadata[]>>();
+
+export function clearUpstreamCaches(): void {
+  toolsCache.clear();
+  skillsCache.clear();
+}
+
+export function getBinding(env: Env, service: ServiceDef): Fetcher | undefined {
+  return env[service.bindingName];
+}
+
+export async function upstreamFetch(
+  env: Env,
+  service: ServiceDef,
+  path: string,
+  init?: RequestInit
+): Promise<Response> {
+  const url = `${service.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+  const binding = getBinding(env, service);
+
+  const signal =
+    init?.signal ??
+    (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+      : undefined);
+
+  const req = new Request(url, {
+    ...init,
+    signal,
+  });
+
+  if (binding) {
+    return binding.fetch(req);
+  }
+  return globalThis.fetch(req);
+}
+
+interface RawJsonRpcEnvelope {
+  jsonrpc?: string;
+  id?: string | number | null;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+function parseSseJson(text: string): RawJsonRpcEnvelope | undefined {
+  const lines = text.split(/\r?\n/);
+  let dataLines: string[] = [];
+  let lastParsed: RawJsonRpcEnvelope | undefined;
+
+  for (const line of lines) {
+    if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    } else if (line.trim() === "" && dataLines.length > 0) {
+      const payload = dataLines.join("\n").trim();
+      dataLines = [];
+      if (payload && payload !== "[DONE]") {
+        try {
+          lastParsed = JSON.parse(payload) as RawJsonRpcEnvelope;
+        } catch {
+          // ignore non-JSON SSE chunks
+        }
+      }
+    }
+  }
+  if (dataLines.length > 0) {
+    const payload = dataLines.join("\n").trim();
+    if (payload && payload !== "[DONE]") {
+      try {
+        lastParsed = JSON.parse(payload) as RawJsonRpcEnvelope;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return lastParsed;
+}
+
+export class UpstreamRpcError extends Error {
+  readonly code: number;
+  readonly service: string;
+  constructor(service: string, message: string, code = -32000) {
+    super(message);
+    this.name = "UpstreamRpcError";
+    this.service = service;
+    this.code = code;
+  }
+}
+
+export async function upstreamMcpRpc<T = unknown>(
+  env: Env,
+  service: ServiceDef,
+  method: string,
+  params?: Record<string, unknown>
+): Promise<T> {
+  const res = await upstreamFetch(env, service, "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    }),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new UpstreamRpcError(
+      service.slug,
+      `Upstream "${service.slug}" HTTP ${res.status}: ${text.slice(0, 200)}`,
+      -32000
+    );
+  }
+
+  const contentType = res.headers.get("content-type") ?? "";
+  let envelope: RawJsonRpcEnvelope | undefined;
+  if (contentType.includes("text/event-stream")) {
+    envelope = parseSseJson(text);
+  } else {
+    try {
+      envelope = JSON.parse(text) as RawJsonRpcEnvelope;
+    } catch {
+      envelope = parseSseJson(text);
+    }
+  }
+
+  if (!envelope) {
+    throw new UpstreamRpcError(
+      service.slug,
+      `Upstream "${service.slug}" returned invalid JSON-RPC payload.`
+    );
+  }
+  if (envelope.error) {
+    throw new UpstreamRpcError(
+      service.slug,
+      envelope.error.message ?? `Upstream "${service.slug}" returned RPC error.`,
+      typeof envelope.error.code === "number" ? envelope.error.code : -32000
+    );
+  }
+  return envelope.result as T;
+}
+
+async function readEdgeCacheJson<T>(cacheKeyUrl: string): Promise<T | undefined> {
+  try {
+    const cache =
+      typeof caches !== "undefined" && "default" in caches
+        ? (caches as unknown as { default: Cache }).default
+        : undefined;
+    if (!cache) return undefined;
+    const hit = await cache.match(new Request(cacheKeyUrl));
+    if (!hit) return undefined;
+    return (await hit.json()) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeEdgeCacheJson(
+  cacheKeyUrl: string,
+  data: unknown,
+  maxAgeSeconds: number
+): Promise<void> {
+  try {
+    const cache =
+      typeof caches !== "undefined" && "default" in caches
+        ? (caches as unknown as { default: Cache }).default
+        : undefined;
+    if (!cache) return;
+    const res = new Response(JSON.stringify(data), {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": `public, max-age=${maxAgeSeconds}`,
+      },
+    });
+    await cache.put(new Request(cacheKeyUrl), res);
+  } catch {
+    // ignore cache errors in tests or restricted environments
+  }
+}
+
+export async function fetchUpstreamTools(
+  env: Env,
+  service: ServiceDef,
+  options?: { bypassCache?: boolean }
+): Promise<McpToolDef[]> {
+  const now = Date.now();
+  const memHit = !options?.bypassCache ? toolsCache.get(service.slug) : undefined;
+  if (memHit && memHit.expiresAt > now) {
+    return memHit.value;
+  }
+
+  const edgeKey = `https://mcp-hub.internal/cache/tools/${service.slug}`;
+  if (!options?.bypassCache) {
+    const edgeHit = await readEdgeCacheJson<McpToolDef[]>(edgeKey);
+    if (Array.isArray(edgeHit)) {
+      toolsCache.set(service.slug, {
+        value: edgeHit,
+        expiresAt: now + TOOLS_CACHE_TTL_MS,
+      });
+      return edgeHit;
+    }
+  }
+
+  const result = await upstreamMcpRpc<{ tools?: McpToolDef[] }>(
+    env,
+    service,
+    "tools/list"
+  );
+  const tools = Array.isArray(result?.tools) ? result.tools : [];
+
+  toolsCache.set(service.slug, {
+    value: tools,
+    expiresAt: now + TOOLS_CACHE_TTL_MS,
+  });
+  void writeEdgeCacheJson(edgeKey, tools, Math.floor(TOOLS_CACHE_TTL_MS / 1000));
+  return tools;
+}
+
+export async function callUpstreamTool(
+  env: Env,
+  service: ServiceDef,
+  toolName: string,
+  args: Record<string, unknown> = {}
+): Promise<McpToolCallResult> {
+  const result = await upstreamMcpRpc<McpToolCallResult>(
+    env,
+    service,
+    "tools/call",
+    {
+      name: toolName,
+      arguments: args,
+    }
+  );
+  if (result && Array.isArray(result.content)) {
+    return result;
+  }
+  return {
+    content: [{ type: "text", text: JSON.stringify(result ?? null) }],
+  };
+}
+
+interface RawUpstreamSkill {
+  name?: string;
+  description?: string;
+  uri?: string;
+  version?: string;
+  license?: string;
+  digest?: string;
+  byteLength?: number;
+  content?: string;
+  frontmatter?: {
+    name?: string;
+    description?: string;
+    license?: string;
+    version?: string;
+    metadata?: { version?: string; author?: string };
+  };
+  resources?: Array<{
+    uri?: string;
+    digest?: string;
+    size?: number;
+    byteLength?: number;
+  }>;
+}
+
+export function normalizeUpstreamSkill(
+  raw: RawUpstreamSkill,
+  service: ServiceDef
+): SkillMetadata {
+  const name = raw.name ?? raw.frontmatter?.name ?? service.skillName;
+  const description =
+    raw.description ?? raw.frontmatter?.description ?? service.summaryEn;
+  const uri = raw.uri ?? `skill://${name}/SKILL.md`;
+  const version =
+    raw.version ??
+    raw.frontmatter?.version ??
+    raw.frontmatter?.metadata?.version ??
+    "1.0.0";
+  const license = raw.license ?? raw.frontmatter?.license ?? "MIT";
+  const firstRes = raw.resources?.[0];
+  const digest = raw.digest ?? firstRes?.digest;
+  const byteLength =
+    raw.byteLength ?? firstRes?.byteLength ?? firstRes?.size;
+
+  return {
+    name,
+    description,
+    uri,
+    version,
+    license,
+    ...(digest ? { digest } : {}),
+    ...(typeof byteLength === "number" ? { byteLength } : {}),
+  };
+}
+
+export async function fetchUpstreamSkills(
+  env: Env,
+  service: ServiceDef,
+  options?: { bypassCache?: boolean }
+): Promise<SkillMetadata[]> {
+  const now = Date.now();
+  const memHit = !options?.bypassCache ? skillsCache.get(service.slug) : undefined;
+  if (memHit && memHit.expiresAt > now) {
+    return memHit.value;
+  }
+
+  const result = await upstreamMcpRpc<{ skills?: RawUpstreamSkill[] }>(
+    env,
+    service,
+    "skills/list"
+  );
+  const rawList = Array.isArray(result?.skills) ? result.skills : [];
+  const normalized = rawList.map((s) => normalizeUpstreamSkill(s, service));
+
+  skillsCache.set(service.slug, {
+    value: normalized,
+    expiresAt: now + SKILLS_CACHE_TTL_MS,
+  });
+  return normalized;
+}
+
+export async function fetchUpstreamResource(
+  env: Env,
+  service: ServiceDef,
+  uri: string
+): Promise<{
+  contents: Array<{ uri: string; mimeType?: string; text?: string }>;
+}> {
+  const result = await upstreamMcpRpc<{
+    contents?: Array<{ uri: string; mimeType?: string; text?: string }>;
+  }>(env, service, "resources/read", { uri });
+
+  return {
+    contents: Array.isArray(result?.contents) ? result.contents : [],
+  };
+}
+
+export async function fetchUpstreamSkillDetail(
+  env: Env,
+  service: ServiceDef,
+  uri?: string
+): Promise<SkillDetail> {
+  const targetUri = uri ?? service.skillUri;
+  let rawSkill: RawUpstreamSkill | undefined;
+
+  try {
+    const res = await upstreamMcpRpc<{ skill?: RawUpstreamSkill }>(
+      env,
+      service,
+      "skills/get",
+      { uri: targetUri }
+    );
+    rawSkill = res?.skill;
+  } catch {
+    // Fallback: some implementations may expect { name }
+    const res = await upstreamMcpRpc<{ skill?: RawUpstreamSkill }>(
+      env,
+      service,
+      "skills/get",
+      { name: service.skillName }
+    );
+    rawSkill = res?.skill;
+  }
+
+  const meta = normalizeUpstreamSkill(rawSkill ?? {}, service);
+  let content = rawSkill?.content;
+
+  if (typeof content !== "string") {
+    const resource = await fetchUpstreamResource(env, service, meta.uri);
+    content = resource.contents[0]?.text ?? "";
+  }
+
+  return {
+    ...meta,
+    byteLength:
+      meta.byteLength ?? new TextEncoder().encode(content).byteLength,
+    content,
+  };
+}
+
+export async function fetchUpstreamSkillMarkdown(
+  env: Env,
+  service: ServiceDef
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const res = await upstreamFetch(env, service, "/skill.md", {
+    method: "GET",
+    headers: { accept: "text/markdown, text/plain;q=0.9, */*;q=0.5" },
+  });
+  const text = await res.text();
+  return { ok: res.ok, status: res.status, text };
+}
+
+export async function fetchUpstreamHealth(
+  env: Env,
+  service: ServiceDef
+): Promise<UpstreamHealthResult> {
+  const started = Date.now();
+  const viaBinding = Boolean(getBinding(env, service));
+  try {
+    const res = await upstreamFetch(env, service, "/health", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+    const latencyMs = Date.now() - started;
+    return {
+      slug: service.slug,
+      baseUrl: service.baseUrl,
+      ok: res.ok,
+      status: res.status,
+      latencyMs,
+      viaBinding,
+    };
+  } catch (err) {
+    return {
+      slug: service.slug,
+      baseUrl: service.baseUrl,
+      ok: false,
+      status: 0,
+      latencyMs: Date.now() - started,
+      viaBinding,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
