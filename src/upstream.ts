@@ -62,37 +62,31 @@ interface RawJsonRpcEnvelope {
   error?: { code?: number; message?: string; data?: unknown };
 }
 
-function parseSseJson(text: string): RawJsonRpcEnvelope | undefined {
-  const lines = text.split(/\r?\n/);
-  let dataLines: string[] = [];
-  let lastParsed: RawJsonRpcEnvelope | undefined;
+const RPC_REQUEST_ID = 1;
 
-  for (const line of lines) {
+function parseSseJson(text: string): RawJsonRpcEnvelope | undefined {
+  let dataLines: string[] = [];
+  // Flush the last event even if the upstream closes without a blank line.
+  for (const line of [...text.split(/\r?\n/), ""]) {
     if (line.startsWith("data:")) {
       dataLines.push(line.slice(5).trimStart());
-    } else if (line.trim() === "" && dataLines.length > 0) {
-      const payload = dataLines.join("\n").trim();
-      dataLines = [];
-      if (payload && payload !== "[DONE]") {
-        try {
-          lastParsed = JSON.parse(payload) as RawJsonRpcEnvelope;
-        } catch {
-          // ignore non-JSON SSE chunks
-        }
-      }
+      continue;
     }
-  }
-  if (dataLines.length > 0) {
+    if (line.trim() !== "" || dataLines.length === 0) continue;
     const payload = dataLines.join("\n").trim();
-    if (payload && payload !== "[DONE]") {
-      try {
-        lastParsed = JSON.parse(payload) as RawJsonRpcEnvelope;
-      } catch {
-        // ignore
+    dataLines = [];
+    if (!payload || payload === "[DONE]") continue;
+    try {
+      const reply = JSON.parse(payload) as RawJsonRpcEnvelope | null;
+      // Progress notifications and replies to other requests may share this stream.
+      if (reply?.id === RPC_REQUEST_ID && ("result" in reply || "error" in reply)) {
+        return reply;
       }
+    } catch {
+      // Ignore non-JSON events.
     }
   }
-  return lastParsed;
+  return undefined;
 }
 
 export class UpstreamRpcError extends Error {
@@ -120,7 +114,7 @@ export async function upstreamMcpRpc<T = unknown>(
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
-      id: 1,
+      id: RPC_REQUEST_ID,
       method,
       ...(params !== undefined ? { params } : {}),
     }),
