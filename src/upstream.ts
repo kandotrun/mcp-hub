@@ -64,6 +64,10 @@ interface RawJsonRpcEnvelope {
 
 const RPC_REQUEST_ID = 1;
 
+function isRpcReply(reply: RawJsonRpcEnvelope | null | undefined): reply is RawJsonRpcEnvelope {
+  return reply?.id === RPC_REQUEST_ID && ("result" in reply || "error" in reply);
+}
+
 function parseSseJson(text: string): RawJsonRpcEnvelope | undefined {
   let dataLines: string[] = [];
   // Flush the last event even if the upstream closes without a blank line.
@@ -79,7 +83,7 @@ function parseSseJson(text: string): RawJsonRpcEnvelope | undefined {
     try {
       const reply = JSON.parse(payload) as RawJsonRpcEnvelope | null;
       // Progress notifications and replies to other requests may share this stream.
-      if (reply?.id === RPC_REQUEST_ID && ("result" in reply || "error" in reply)) {
+      if (isRpcReply(reply)) {
         return reply;
       }
     } catch {
@@ -141,7 +145,7 @@ export async function upstreamMcpRpc<T = unknown>(
     }
   }
 
-  if (!envelope) {
+  if (!isRpcReply(envelope)) {
     throw new UpstreamRpcError(
       service.slug,
       `Upstream "${service.slug}" returned invalid JSON-RPC payload.`

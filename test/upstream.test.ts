@@ -17,6 +17,24 @@ function request(events: string[]) {
   return upstreamMcpRpc(env, service, "tools/list");
 }
 
+describe("upstream JSON replies", () => {
+  it.each([{ id: 2, result: { tools: [] } }, { id: 1 }, { method: "notifications/progress" }])(
+    "rejects a payload that cannot answer tools/list: %j",
+    async (reply) => {
+      const service = SERVICES[0]!;
+      const env: Env = {
+        [service.bindingName]: {
+          async fetch() {
+            return Response.json({ jsonrpc: "2.0", ...reply });
+          },
+        },
+      };
+      await expect(upstreamMcpRpc(env, service, "tools/list"))
+        .rejects.toThrow("invalid JSON-RPC payload");
+    }
+  );
+});
+
 describe("upstream SSE replies", () => {
   const progress = 'data: {"jsonrpc":"2.0","method":"notifications/progress"}';
   const unrelated = 'data: {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}';
