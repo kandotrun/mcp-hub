@@ -55,3 +55,15 @@ describe("upstream SSE replies", () => {
       .rejects.toMatchObject({ code: -32601, message: "Unknown tool" });
   });
 });
+
+it("rejects an HTTP failure even if the body contains a matching tool list", async () => {
+  const service = SERVICES[0]!;
+  const env: Env = {
+    [service.bindingName]: {
+      async fetch() {
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } }, { status: 503 });
+      },
+    },
+  };
+  await expect(upstreamMcpRpc(env, service, "tools/list")).rejects.toThrow("HTTP 503");
+});
