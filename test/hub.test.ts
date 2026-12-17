@@ -828,6 +828,53 @@ describe("Unified SEP-2640 Skills over MCP (12 skills)", () => {
       ((await badRes.json()) as { error: { code: number } }).error.code
     ).toBe(-32002);
   });
+
+  it("enforces endpoint scope on skills/get and resources/read while still allowing mcp-hub", async () => {
+    const env = createMockEnv();
+
+    // Out-of-scope service skill/resource on /mcp/legal must return -32002
+    const outOfScopeSkill = await postMcp(env, "/mcp/legal", {
+      jsonrpc: "2.0",
+      id: 20,
+      method: "skills/get",
+      params: { name: "boj-mcp" },
+    });
+    expect(
+      ((await outOfScopeSkill.json()) as { error: { code: number } }).error.code
+    ).toBe(-32002);
+
+    const outOfScopeRes = await postMcp(env, "/mcp/legal", {
+      jsonrpc: "2.0",
+      id: 21,
+      method: "resources/read",
+      params: { uri: "skill://boj-mcp/SKILL.md" },
+    });
+    expect(
+      ((await outOfScopeRes.json()) as { error: { code: number } }).error.code
+    ).toBe(-32002);
+
+    // In-scope service and hub skill remain accessible
+    const inScopeSkill = await postMcp(env, "/mcp/legal", {
+      jsonrpc: "2.0",
+      id: 22,
+      method: "skills/get",
+      params: { name: "hourei-mcp" },
+    });
+    expect(
+      ((await inScopeSkill.json()) as { result: { skill: { name: string } } }).result.skill.name
+    ).toBe("hourei-mcp");
+
+    const hubSkill = await postMcp(env, "/mcp/legal", {
+      jsonrpc: "2.0",
+      id: 23,
+      method: "resources/read",
+      params: { uri: HUB_SKILL_URI },
+    });
+    expect(
+      ((await hubSkill.json()) as { result: { contents: Array<{ text: string }> } }).result
+        .contents[0]!.text
+    ).toBe(SKILL_MD);
+  });
 });
 
 describe("HTTP REST, Portal, Skills proxy, Discovery & CORS", () => {

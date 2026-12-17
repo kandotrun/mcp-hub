@@ -784,7 +784,10 @@ export async function handleMcpRequest(
         });
       }
 
-      const svc = resolveServiceBySkillRef(ref);
+      const resolvedSvc = resolveServiceBySkillRef(ref);
+      const svc = resolvedSvc
+        ? scope.services.find((s) => s.slug === resolvedSvc.slug)
+        : undefined;
       if (!svc) {
         return rpcError(id, -32002, `Skill not found: "${ref}".`);
       }
@@ -835,7 +838,10 @@ export async function handleMcpRequest(
         });
       }
 
-      const svc = resolveServiceBySkillRef(uri);
+      const resolvedSvc = resolveServiceBySkillRef(uri);
+      const svc = resolvedSvc
+        ? scope.services.find((s) => s.slug === resolvedSvc.slug)
+        : undefined;
       if (!svc || !uri.toLowerCase().startsWith("skill://")) {
         return rpcError(id, -32002, `Resource not found: "${uri}".`);
       }
