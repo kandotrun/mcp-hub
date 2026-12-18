@@ -616,6 +616,9 @@ export async function handleMcpRequest(
   scope: ResolvedScope,
   req: JsonRpcRequest
 ): Promise<JsonRpcResponse | null> {
+  if (req?.id != null && typeof req.id !== "string" && typeof req.id !== "number") {
+    return rpcError(null, -32600, "Invalid Request: invalid id");
+  }
   const id = req.id ?? null;
   const method = req.method;
   const params =
