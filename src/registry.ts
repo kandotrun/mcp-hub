@@ -541,6 +541,10 @@ export function normalizeServiceSlug(raw: string): string | undefined {
 }
 
 export function getServiceBySlug(raw: string): ServiceDef | undefined {
+  const endpoint = raw.trim().replace(/\/$/, "");
+  if (endpoint.startsWith("https://")) {
+    return SERVICES.find((service) => endpoint === `${service.baseUrl}/mcp`);
+  }
   const slug = normalizeServiceSlug(raw);
   return slug ? SERVICE_BY_SLUG.get(slug) : undefined;
 }
