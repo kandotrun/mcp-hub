@@ -60,3 +60,9 @@ If your MCP client prefers native top-level tools without the router step, conne
 - `/mcp?services=hourei,tenki,boj` -> any comma-separated subset
 
 Append `&mode=router` (or `?mode=router`) to keep the 4-tool router while scoping it to that preset/service subset.
+
+## Feedback & Bug Reports
+
+If you encounter a bug, upstream error, or missing capability while using this MCP server, submit structured feedback via the public MCP at `https://kan.2-38.com/mcp` (`get_feedback_challenge` -> `submit_feedback` with `project: "kandotrun/mcp-hub"`).
+Docs & REST API: `https://kan.2-38.com/feedback` (EN: `https://kan.2-38.com/en/feedback`) / Agent skill: `https://kan.2-38.com/SKILL.md`.
+Do not include personal data, secrets, or API keys in feedback submissions.
