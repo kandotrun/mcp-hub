@@ -111,6 +111,12 @@ app.get("/.well-known/mcp.json", (c) => {
       readOnly: true,
       extensions: [SEP_SKILLS_EXTENSION],
       repository: HUB_REPO_URL,
+      feedback: {
+        url: "https://kan.2-38.com/feedback",
+        skillUrl: "https://kan.2-38.com/SKILL.md",
+        mcpEndpoint: "https://kan.2-38.com/mcp",
+        project: "kandotrun/mcp-hub",
+      },
       presets: PRESETS.map((p) => ({
         id: p.id,
         endpoint: `${HUB_ORIGIN}/mcp/${p.id}`,

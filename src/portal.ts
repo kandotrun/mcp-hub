@@ -566,7 +566,7 @@ export function renderPortalHtml(): string {
     </section>
 
     <footer>
-      <div>2-38 Public MCP Hub — <a href="${HUB_REPO_URL}" target="_blank" rel="noopener">github.com/kandotrun/mcp-hub</a> (MIT License)</div>
+      <div>2-38 Public MCP Hub — <a href="${HUB_REPO_URL}" target="_blank" rel="noopener">github.com/kandotrun/mcp-hub</a> (MIT License) · <a href="https://kan.2-38.com/feedback" target="_blank" rel="noopener">Feedback / 要望・不具合報告</a></div>
       <div>Powered by Cloudflare Workers + Hono + Service Bindings</div>
     </footer>
   </div>
