@@ -796,8 +796,7 @@ export async function handleMcpRequest(
       }
 
       try {
-        const uri = ref.startsWith("skill://") ? ref : svc.skillUri;
-        const skill = await fetchUpstreamSkillDetail(env, svc, uri);
+        const skill = await fetchUpstreamSkillDetail(env, svc, svc.skillUri);
         return rpcOk(id, {
           resultType: "complete",
           skill,
@@ -850,7 +849,7 @@ export async function handleMcpRequest(
       }
 
       try {
-        const resource = await fetchUpstreamResource(env, svc, uri);
+        const resource = await fetchUpstreamResource(env, svc, svc.skillUri);
         if (resource.contents.length === 0) {
           return rpcError(id, -32002, `Resource not found: "${uri}".`);
         }
