@@ -198,6 +198,18 @@ describe("describe_tools schema formatting", () => {
               anyOf: [{ type: "array", minItems: 1 }],
               description: "Array branch inherits parent items",
             },
+            array_items_constrained: {
+              type: "array",
+              items: { type: "string" },
+              anyOf: [{ items: { minLength: 1 } }, { maxItems: 0 }],
+              description: "Branch adding item constraints retains parent item type",
+            },
+            array_union_items_constrained: {
+              type: "array",
+              items: { anyOf: [{ type: "string" }, { type: "integer" }] },
+              anyOf: [{ items: { minLength: 1 } }],
+              description: "Branch adding item constraints retains parent union item type",
+            },
             narrowed_union: {
               type: "integer",
               anyOf: [{ type: "integer" }, { type: "string" }],
@@ -237,7 +249,7 @@ describe("describe_tools schema formatting", () => {
     const tableRows = text
       .split("\n")
       .filter((line) => line.startsWith("| ") && !line.startsWith("| Param "));
-    expect(tableRows.length).toBe(8);
+    expect(tableRows.length).toBe(10);
     for (const row of tableRows) {
       expect(countUnescapedPipes(row)).toBe(5);
     }
@@ -246,6 +258,8 @@ describe("describe_tools schema formatting", () => {
     expect(text).toContain("| `false_branch` | `string` | no |");
     expect(text).toContain("| `nested_union` | `integer` | no |");
     expect(text).toContain("| `array_items_inherited` | `string[]` | no |");
+    expect(text).toContain("| `array_items_constrained` | `string[]` | no |");
+    expect(text).toContain("| `array_union_items_constrained` | `(string\\|integer)[]` | no |");
     expect(text).toContain("| `narrowed_union` | `integer` | no |");
     expect(text).toContain('| `backtick_const` | ``"a`b\\|c"`` | no |');
     expect(text).toContain('| `double_backtick_const` | ```"``x``"``` | no |');

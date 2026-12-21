@@ -229,11 +229,41 @@ function intersectSchemaTypes(
 
 function narrowUnionVariant(
   variantObj: Record<string, unknown>,
-  parent: Record<string, unknown>
+  parent: Record<string, unknown>,
+  depth = 0
 ): Record<string, unknown> | null {
   const next: Record<string, unknown> = { ...variantObj };
-  if (parent.items !== undefined && next.items === undefined) {
-    next.items = parent.items;
+  if (parent.items !== undefined) {
+    if (next.items === undefined || next.items === true) {
+      next.items = parent.items;
+    } else if (
+      depth < 4 &&
+      parent.items &&
+      typeof parent.items === "object" &&
+      !Array.isArray(parent.items) &&
+      next.items &&
+      typeof next.items === "object" &&
+      !Array.isArray(next.items)
+    ) {
+      const mergedItems = narrowUnionVariant(
+        next.items as Record<string, unknown>,
+        parent.items as Record<string, unknown>,
+        depth + 1
+      );
+      next.items = mergedItems ?? parent.items;
+    }
+  }
+  const hasOwnShape =
+    next.type !== undefined ||
+    next.const !== undefined ||
+    next.enum !== undefined ||
+    next.oneOf !== undefined ||
+    next.anyOf !== undefined;
+  if (depth > 0 && !hasOwnShape) {
+    if (parent.const !== undefined) next.const = parent.const;
+    else if (parent.enum !== undefined) next.enum = parent.enum;
+    else if (parent.oneOf !== undefined) next.oneOf = parent.oneOf;
+    else if (parent.anyOf !== undefined) next.anyOf = parent.anyOf;
   }
   const parentTypes = extractSchemaTypes(parent.type);
   if (!parentTypes) return next;
