@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index.js";
 import { SERVICES } from "../src/registry.js";
 import type { Env, McpToolDef } from "../src/types.js";
@@ -164,5 +164,149 @@ describe("describe_tools schema formatting", () => {
     expect(text).toContain('| `days` | `"short"\\|"weekly"\\|"all"` | yes |');
     expect(text).toContain("| `min_scale` | `number\\|string` | no |");
     expect(text).toContain('| `delimiter` | `"  "\\|"a\\|b"` | no | Literal whitespace delimiter default="  " |');
+  });
+
+  it("handles boolean subschemas, nested parent type/items inheritance, parent narrowing, and backticks in const values", async () => {
+    const env = createSchemaEnv("youbi", [
+      {
+        name: "edge_cases",
+        description: "Edge schema cases",
+        inputSchema: {
+          type: "object",
+          properties: {
+            open_union: {
+              anyOf: [true, { type: "string" }],
+              description: "Boolean true branch permits any",
+            },
+            constrained_true: {
+              type: "integer",
+              anyOf: [true, { minimum: 1 }],
+              description: "Boolean true branch inherits parent type",
+            },
+            false_branch: {
+              anyOf: [false, { type: "string" }],
+              description: "Boolean false branch is ignored",
+            },
+            nested_union: {
+              type: "integer",
+              anyOf: [{ anyOf: [{ minimum: 0 }, { maximum: -1 }] }],
+              description: "Nested union inherits parent integer type",
+            },
+            array_items_inherited: {
+              type: "array",
+              items: { type: "string" },
+              anyOf: [{ type: "array", minItems: 1 }],
+              description: "Array branch inherits parent items",
+            },
+            narrowed_union: {
+              type: "integer",
+              anyOf: [{ type: "integer" }, { type: "string" }],
+              description: "Incompatible string branch excluded by parent integer type",
+            },
+            backtick_const: {
+              const: "a`b|c",
+              description: "Const with backtick and pipe",
+            },
+            double_backtick_const: {
+              const: "``x``",
+              description: "Const with double backticks",
+            },
+          },
+        },
+      },
+    ]);
+
+    const res = await app.fetch(
+      new Request("https://mcp-hub.2-38.com/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "describe_tools", arguments: { service: "youbi" } },
+        }),
+      }),
+      env
+    );
+
+    const text = (
+      (await res.json()) as { result: { content: Array<{ text: string }> } }
+    ).result.content[0]!.text;
+
+    const tableRows = text
+      .split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| Param "));
+    expect(tableRows.length).toBe(8);
+    for (const row of tableRows) {
+      expect(countUnescapedPipes(row)).toBe(5);
+    }
+    expect(text).toContain("| `open_union` | `any\\|string` | no |");
+    expect(text).toContain("| `constrained_true` | `integer` | no |");
+    expect(text).toContain("| `false_branch` | `string` | no |");
+    expect(text).toContain("| `nested_union` | `integer` | no |");
+    expect(text).toContain("| `array_items_inherited` | `string[]` | no |");
+    expect(text).toContain("| `narrowed_union` | `integer` | no |");
+    expect(text).toContain('| `backtick_const` | ``"a`b\\|c"`` | no |');
+    expect(text).toContain('| `double_backtick_const` | ```"``x``"``` | no |');
+  });
+
+  it("isolates unserializable or oversized schema values so describe_tools degrades safely", async () => {
+    const env = createSchemaEnv("youbi", [
+      {
+        name: "safe_const",
+        description: "Tool with deeply nested and oversized const",
+        inputSchema: {
+          type: "object",
+          properties: {
+            deep: {
+              type: "object",
+              const: { __deep: true },
+              description: "Deeply nested const falls back to declared type on RangeError",
+            },
+            huge: {
+              type: "string",
+              const: "x".repeat(800),
+              description: "Oversized const is bounded",
+            },
+          },
+        },
+      },
+    ]);
+
+    const origStringify = JSON.stringify;
+    const spy = vi.spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: unknown[]) => {
+      if (value && typeof value === "object" && "__deep" in (value as Record<string, unknown>)) {
+        throw new RangeError("Maximum call stack size exceeded");
+      }
+      return (origStringify as (...a: unknown[]) => string)(value, ...rest);
+    }) as typeof JSON.stringify);
+
+    try {
+      const res = await app.fetch(
+        new Request("https://mcp-hub.2-38.com/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: origStringify({
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: { name: "describe_tools", arguments: { service: "youbi" } },
+          }),
+        }),
+        env
+      );
+
+      const json = (await res.json()) as {
+        result: { content: Array<{ text: string }>; isError?: boolean };
+      };
+      expect(json.result.isError).toBeUndefined();
+      const text = json.result.content[0]!.text;
+      expect(text).toContain("| `deep` | `object` | no |");
+      expect(text).toContain("…`");
+      expect(text.length).toBeLessThan(2000);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
