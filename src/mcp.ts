@@ -176,19 +176,50 @@ function stripToolPrefix(toolName: string, service: ServiceDef): string {
   return trimmed;
 }
 
-function formatSchemaType(prop: Record<string, unknown>): string {
-  if (Array.isArray(prop.enum)) {
+function formatSchemaType(prop: Record<string, unknown>, depth = 0): string {
+  if (depth > 4) return "any";
+  if (prop.const !== undefined) {
+    return JSON.stringify(prop.const);
+  }
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) {
     const vals = prop.enum.slice(0, 6).map((v) => JSON.stringify(v)).join("|");
     return prop.enum.length > 6 ? `${vals}|…` : vals;
   }
-  if (prop.type === "array" && prop.items && typeof prop.items === "object") {
-    const itemType = (prop.items as Record<string, unknown>).type;
-    return `${typeof itemType === "string" ? itemType : "any"}[]`;
+  const union = Array.isArray(prop.oneOf)
+    ? prop.oneOf
+    : Array.isArray(prop.anyOf)
+      ? prop.anyOf
+      : undefined;
+  if (union && union.length > 0) {
+    const parts: string[] = [];
+    for (const variant of union) {
+      if (!variant || typeof variant !== "object" || Array.isArray(variant)) continue;
+      const formatted = formatSchemaType(variant as Record<string, unknown>, depth + 1);
+      if (!parts.includes(formatted)) {
+        parts.push(formatted);
+      }
+    }
+    if (parts.length > 0) {
+      const shown = parts.slice(0, 6).join("|");
+      return parts.length > 6 ? `${shown}|…` : shown;
+    }
+  }
+  if (prop.type === "array") {
+    if (prop.items && typeof prop.items === "object" && !Array.isArray(prop.items)) {
+      const itemType = formatSchemaType(prop.items as Record<string, unknown>, depth + 1);
+      return itemType.includes("|") ? `(${itemType})[]` : `${itemType}[]`;
+    }
+    return "any[]";
   }
   if (Array.isArray(prop.type)) {
-    return prop.type.join("|");
+    const types = prop.type.filter((t): t is string => typeof t === "string");
+    return types.length > 0 ? types.join("|") : "any";
   }
   return typeof prop.type === "string" ? prop.type : "any";
+}
+
+function escapeMarkdownTableCode(text: string): string {
+  return text.replace(/\s+/g, " ").replace(/\|/g, "\\|");
 }
 
 function formatToolMarkdown(tool: McpToolDef): string {
@@ -216,17 +247,17 @@ function formatToolMarkdown(tool: McpToolDef): string {
     lines.push("| Param | Type | Req | Notes |");
     lines.push("|---|---|---|---|");
     for (const [name, prop] of entries) {
-      const typeStr = formatSchemaType(prop ?? {});
+      const typeStr = escapeMarkdownTableCode(formatSchemaType(prop ?? {}));
       const reqStr = requiredSet.has(name) ? "yes" : "no";
       const notesParts: string[] = [];
       if (typeof prop?.description === "string" && prop.description.trim()) {
         notesParts.push(prop.description.trim().replace(/\s+/g, " ").replace(/\|/g, "\\|"));
       }
       if (prop?.default !== undefined) {
-        notesParts.push(`default=${JSON.stringify(prop.default)}`);
+        notesParts.push(`default=${escapeMarkdownTableCode(JSON.stringify(prop.default))}`);
       }
       lines.push(
-        `| \`${name}\` | \`${typeStr}\` | ${reqStr} | ${notesParts.join(" ")} |`
+        `| \`${escapeMarkdownTableCode(name)}\` | \`${typeStr}\` | ${reqStr} | ${notesParts.join(" ")} |`
       );
     }
   }
