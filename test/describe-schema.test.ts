@@ -68,6 +68,11 @@ describe("describe_tools schema formatting", () => {
               const: "compact",
               description: "Fixed format",
             },
+            signed_nonzero: {
+              type: "integer",
+              oneOf: [{ maximum: -1 }, { minimum: 1 }],
+              description: "Enclosing type with constraint-only oneOf branches",
+            },
           },
           required: ["items"],
         },
@@ -98,9 +103,10 @@ describe("describe_tools schema formatting", () => {
     expect(text).toContain("| `nth` | `integer\\|string` | no |");
     expect(text).toContain("| `mode` | `string\\|null` | no |");
     expect(text).toContain('| `format` | `"compact"` | no |');
+    expect(text).toContain("| `signed_nonzero` | `integer` | no |");
   });
 
-  it("escapes pipe separators in enum and union types so GFM table rows stay 4 columns wide", async () => {
+  it("escapes pipe separators in enum and union types while preserving literal whitespace in values", async () => {
     const env = createSchemaEnv("tenki", [
       {
         name: "get_forecast",
@@ -116,6 +122,12 @@ describe("describe_tools schema formatting", () => {
             min_scale: {
               oneOf: [{ type: "number", minimum: 0, maximum: 7 }, { type: "string" }],
               description: "Min intensity",
+            },
+            delimiter: {
+              type: "string",
+              enum: ["  ", "a|b"],
+              default: "  ",
+              description: "Literal whitespace delimiter",
             },
           },
           required: ["days"],
@@ -144,12 +156,13 @@ describe("describe_tools schema formatting", () => {
     const tableRows = text
       .split("\n")
       .filter((line) => line.startsWith("| ") && !line.startsWith("| Param "));
-    expect(tableRows.length).toBe(2);
+    expect(tableRows.length).toBe(3);
     for (const row of tableRows) {
       // A 4-column GFM row has exactly 5 unescaped pipe delimiters.
       expect(countUnescapedPipes(row)).toBe(5);
     }
     expect(text).toContain('| `days` | `"short"\\|"weekly"\\|"all"` | yes |');
     expect(text).toContain("| `min_scale` | `number\\|string` | no |");
+    expect(text).toContain('| `delimiter` | `"  "\\|"a\\|b"` | no | Literal whitespace delimiter default="  " |');
   });
 });

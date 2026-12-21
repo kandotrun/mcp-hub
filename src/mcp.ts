@@ -194,7 +194,24 @@ function formatSchemaType(prop: Record<string, unknown>, depth = 0): string {
     const parts: string[] = [];
     for (const variant of union) {
       if (!variant || typeof variant !== "object" || Array.isArray(variant)) continue;
-      const formatted = formatSchemaType(variant as Record<string, unknown>, depth + 1);
+      const variantObj = variant as Record<string, unknown>;
+      const hasOwnShape =
+        variantObj.type !== undefined ||
+        variantObj.const !== undefined ||
+        variantObj.enum !== undefined ||
+        variantObj.oneOf !== undefined ||
+        variantObj.anyOf !== undefined;
+      const effectiveVariant =
+        !hasOwnShape && prop.type !== undefined
+          ? {
+              ...variantObj,
+              type: prop.type,
+              ...(prop.items !== undefined && variantObj.items === undefined
+                ? { items: prop.items }
+                : {}),
+            }
+          : variantObj;
+      const formatted = formatSchemaType(effectiveVariant, depth + 1);
       if (!parts.includes(formatted)) {
         parts.push(formatted);
       }
@@ -219,7 +236,7 @@ function formatSchemaType(prop: Record<string, unknown>, depth = 0): string {
 }
 
 function escapeMarkdownTableCode(text: string): string {
-  return text.replace(/\s+/g, " ").replace(/\|/g, "\\|");
+  return text.replace(/\r\n?|\n/g, " ").replace(/\|/g, "\\|");
 }
 
 function formatToolMarkdown(tool: McpToolDef): string {
