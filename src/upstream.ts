@@ -199,6 +199,32 @@ async function writeEdgeCacheJson(
   }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidUpstreamTool(value: unknown): value is McpToolDef {
+  if (!isPlainObject(value)) return false;
+  if (typeof value.name !== "string" || value.name.trim().length === 0) {
+    return false;
+  }
+  if (value.description !== undefined && typeof value.description !== "string") {
+    return false;
+  }
+  if (value.inputSchema !== undefined && !isPlainObject(value.inputSchema)) {
+    return false;
+  }
+  return true;
+}
+
+function isValidUpstreamToolList(value: unknown): value is McpToolDef[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isValidUpstreamTool);
+}
+
+function isValidRawSkillList(value: unknown): value is RawUpstreamSkill[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isPlainObject);
+}
+
 export async function fetchUpstreamTools(
   env: Env,
   service: ServiceDef,
@@ -212,8 +238,8 @@ export async function fetchUpstreamTools(
 
   const edgeKey = `https://mcp-hub.internal/cache/tools/${service.slug}`;
   if (!options?.bypassCache) {
-    const edgeHit = await readEdgeCacheJson<McpToolDef[]>(edgeKey);
-    if (Array.isArray(edgeHit)) {
+    const edgeHit = await readEdgeCacheJson<unknown>(edgeKey);
+    if (isValidUpstreamToolList(edgeHit)) {
       toolsCache.set(service.slug, {
         value: edgeHit,
         expiresAt: now + TOOLS_CACHE_TTL_MS,
@@ -222,12 +248,18 @@ export async function fetchUpstreamTools(
     }
   }
 
-  const result = await upstreamMcpRpc<{ tools?: McpToolDef[] }>(
+  const result = await upstreamMcpRpc<{ tools?: unknown }>(
     env,
     service,
     "tools/list"
   );
-  const tools = Array.isArray(result?.tools) ? result.tools : [];
+  if (!isValidUpstreamToolList(result?.tools)) {
+    throw new UpstreamRpcError(
+      service.slug,
+      `Upstream "${service.slug}" returned empty or invalid tools/list payload.`
+    );
+  }
+  const tools = result.tools;
 
   toolsCache.set(service.slug, {
     value: tools,
@@ -325,13 +357,18 @@ export async function fetchUpstreamSkills(
     return memHit.value;
   }
 
-  const result = await upstreamMcpRpc<{ skills?: RawUpstreamSkill[] }>(
+  const result = await upstreamMcpRpc<{ skills?: unknown }>(
     env,
     service,
     "skills/list"
   );
-  const rawList = Array.isArray(result?.skills) ? result.skills : [];
-  const normalized = rawList.map((s) => normalizeUpstreamSkill(s, service));
+  if (!isValidRawSkillList(result?.skills)) {
+    throw new UpstreamRpcError(
+      service.slug,
+      `Upstream "${service.slug}" returned empty or invalid skills/list payload.`
+    );
+  }
+  const normalized = result.skills.map((s) => normalizeUpstreamSkill(s, service));
 
   skillsCache.set(service.slug, {
     value: normalized,
