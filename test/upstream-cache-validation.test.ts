@@ -69,7 +69,10 @@ describe("upstream tools/list and skills/list cache poisoning protection", () =>
       { tools: [] },
       { tools: [null] },
       { tools: [{ name: "   ", inputSchema: { type: "object" } }] },
+      { tools: [{ name: "get_indicator" }] },
       { tools: [{ name: "get_indicator", inputSchema: "not-an-object" }] },
+      { tools: [{ name: "get_indicator", inputSchema: { type: "object" }, annotations: "bad" }] },
+      { tools: [{ name: "get_indicator", inputSchema: { type: "object" }, annotations: [] }] },
     ];
 
     for (const payload of badPayloads) {
@@ -128,11 +131,39 @@ describe("upstream tools/list and skills/list cache poisoning protection", () =>
   });
 
   it("rejects empty or malformed skills/list payloads so skills/list falls back instead of vanishing", async () => {
-    for (const badPayload of [{}, { skills: [] }, { skills: [null] }, { skills: ["bad"] }]) {
+    for (const badPayload of [
+      {},
+      { skills: [] },
+      { skills: [null] },
+      { skills: ["bad"] },
+      { skills: [{ name: 42, uri: "skill://x/SKILL.md" }] },
+      { skills: [{ description: 123 }] },
+      { skills: [{ uri: ["bad"] }] },
+      { skills: [{ frontmatter: { name: 99 } }] },
+      { skills: [{ resources: "bad" }] },
+    ]) {
       clearUpstreamCaches();
       const badEnv = makeRpcEnv(boj, () => badPayload);
       await expect(fetchUpstreamSkills(badEnv, boj)).rejects.toThrow(UpstreamRpcError);
     }
+
+    // Explicit null on optional string fields remains accepted so normalizeUpstreamSkill can apply defaults.
+    clearUpstreamCaches();
+    const nullableEnv = makeRpcEnv(boj, () => ({
+      skills: [
+        {
+          name: null,
+          description: null,
+          uri: boj.skillUri,
+          version: null,
+          license: null,
+        },
+      ],
+    }));
+    const normalizedNullable = await fetchUpstreamSkills(nullableEnv, boj);
+    expect(normalizedNullable).toHaveLength(1);
+    expect(normalizedNullable[0]?.name).toBe(boj.skillName);
+    expect(normalizedNullable[0]?.description).toBe(boj.summaryEn);
 
     // End-to-end: when upstream returns empty skills[], hub must fall back to static registry metadata
     // instead of caching [] and dropping boj-mcp from skills/list.
