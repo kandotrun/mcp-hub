@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Public, auth-free, token-efficient Unified MCP Hub & Portal for all 11 *.2-38.com SEP-2640 MCP servers.",
+  "license": "MIT",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",

@@ -115,4 +115,4 @@ npx wrangler deploy --dry-run
 
 ## License
 
-MIT
+[MIT](LICENSE)
